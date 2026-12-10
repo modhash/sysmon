@@ -6,13 +6,15 @@
 	WARNING: THIS CONFIG INCLUDES BLOCKING RULES THAT MAY CAUSE ISSUES ENDSYSTEMS!
 	         Test this configuration intensively before using it on productive systems
 
-	LAST CHANGE: 04.12.2022
+	LAST CHANGE: 2026-12-10
 
 	REQUIRED: Sysmon version 14 or higher (due to changes in syntax and bug-fixes)
 		https://docs.microsoft.com/en-us/sysinternals/downloads/sysmon
 -->
 
 <Sysmon schemaversion="4.90">
+	<!-- Local changes (v2.3): exclusions for high-volume, well-known agent and OS activity, each pinned to exact paths,
+	     users and access masks, plus SilentProcessExit logging. Search for "v2:" to find every change. -->
 	<!--SYSMON META CONFIG-->
 	<HashAlgorithms>md5,sha256,IMPHASH</HashAlgorithms> <!-- Both MD5 and SHA256 are the industry-standard algorithms. Remove IMPHASH if you do not use DLL import fingerprinting. -->
 	<CheckRevocation/> <!-- Check loaded drivers, log if their code-signing certificate has been revoked, in case malware stole one to sign a kernel driver -->
@@ -34,6 +36,28 @@
 		<!--DATA: UtcTime, ProcessGuid, ProcessID, Image, FileVersion, Description, Product, Company, CommandLine, CurrentDirectory, User, LogonGuid, LogonId, TerminalSessionId, IntegrityLevel, Hashes, ParentProcessGuid, ParentProcessId, ParentImage, ParentCommandLine, RuleName-->
 	<RuleGroup name="" groupRelation="or">
 		<ProcessCreate onmatch="exclude">
+			<!-- v2: NinjaOne user-app inventory script (reg load/unload + robocopy of each NTUSER.DAT, every few minutes). Pinned to SYSTEM and the exact command shapes. -->
+			<Rule groupRelation="and">
+				<User condition="is">NT AUTHORITY\SYSTEM</User>
+				<ParentImage condition="is">C:\Windows\SysWOW64\WindowsPowerShell\v1.0\powershell.exe</ParentImage>
+				<ParentCommandLine condition="contains">\ProgramData\NinjaRMMAgent\scripting\monitoring_getuserapps.ps1</ParentCommandLine>
+				<Image condition="is">C:\Windows\SysWOW64\reg.exe</Image>
+				<CommandLine condition="begin with">"C:\WINDOWS\system32\reg.exe" load "HKEY_USERS\NinjaRMM-TMP-</CommandLine>
+			</Rule>
+			<Rule groupRelation="and">
+				<User condition="is">NT AUTHORITY\SYSTEM</User>
+				<ParentImage condition="is">C:\Windows\SysWOW64\WindowsPowerShell\v1.0\powershell.exe</ParentImage>
+				<ParentCommandLine condition="contains">\ProgramData\NinjaRMMAgent\scripting\monitoring_getuserapps.ps1</ParentCommandLine>
+				<Image condition="is">C:\Windows\SysWOW64\reg.exe</Image>
+				<CommandLine condition="begin with">"C:\WINDOWS\system32\reg.exe" unload "HKEY_USERS\NinjaRMM-TMP-</CommandLine>
+			</Rule>
+			<Rule groupRelation="and">
+				<User condition="is">NT AUTHORITY\SYSTEM</User>
+				<ParentImage condition="is">C:\Windows\SysWOW64\WindowsPowerShell\v1.0\powershell.exe</ParentImage>
+				<ParentCommandLine condition="contains">\ProgramData\NinjaRMMAgent\scripting\monitoring_getuserapps.ps1</ParentCommandLine>
+				<Image condition="is">C:\Windows\SysWOW64\Robocopy.exe</Image>
+				<CommandLine condition="contains all">" "C:\Windows\Temp\NinjaRMM-TMP-;" "NTUSER.DAT" /B /COPYALL /R:1 /W:0.1 /NFL /NDL /NJH /NJS /NC /NS /NP</CommandLine>
+			</Rule>
 			<CommandLine condition="contains">\Machine\Scripts\Startup\ipamprovisioning.ps1</CommandLine> <!-- Windows IP Address Management (IPAM) -->
 			<!--SECTION: Microsoft Windows-->
 			<CommandLine condition="is">"C:\Windows\system32\cscript.exe" /nologo "MonitorKnowledgeDiscovery.vbs"</CommandLine>
@@ -493,6 +517,45 @@
 			<!-- NOTE: Potentially noisy ProcessAccess Events in your environment can be excluded here -->
 			<!-- <SourceImage condition="is">C:\Program Files\Aurora-Agent\aurora-agent.exe</SourceImage> -->
 			<!-- <SourceImage condition="is">C:\Program Files\Aurora-Agent\aurora-agent-64.exe</SourceImage> -->
+			<!-- v2: PROCESS_QUERY_LIMITED_INFORMATION (0x1000) on lsass cannot read its memory. Excluded only for known OS / security callers and our NinjaOne / ScreenConnect agents (exact paths; an agent upgrade that changes them fails safe); any other caller, or a call stack whose first frame is UNKNOWN, is still logged. -->
+			<Rule groupRelation="and">
+				<TargetImage condition="is">C:\Windows\system32\lsass.exe</TargetImage>
+				<GrantedAccess condition="is">0x1000</GrantedAccess>
+				<CallTrace condition="not begin with">UNKNOWN</CallTrace>
+				<SourceImage condition="is any">C:\Windows\system32\svchost.exe;C:\Windows\system32\wbem\wmiprvse.exe;C:\Program Files\Huntress\HuntressAgent.exe;C:\Program Files\Huntress\HuntressUpdater.exe;C:\Program Files (x86)\Microsoft\EdgeUpdate\MicrosoftEdgeUpdate.exe;C:\Program Files (x86)\NinjaOne\NinjaRMMAgent.exe</SourceImage>
+			</Rule>
+			<Rule groupRelation="and">
+				<TargetImage condition="is">C:\Windows\system32\lsass.exe</TargetImage>
+				<GrantedAccess condition="is">0x1000</GrantedAccess>
+				<CallTrace condition="not begin with">UNKNOWN</CallTrace>
+				<SourceImage condition="contains all">C:\ProgramData\Microsoft\Windows Defender\Platform\;\MsMpEng.exe</SourceImage>
+			</Rule>
+			<Rule groupRelation="and">
+				<TargetImage condition="is">C:\Windows\system32\lsass.exe</TargetImage>
+				<GrantedAccess condition="is">0x1000</GrantedAccess>
+				<CallTrace condition="not begin with">UNKNOWN</CallTrace>
+				<SourceImage condition="is any">C:\Program Files (x86)\atlantixsales-6.0.1901\NinjaRMMAgent.exe;C:\Program Files (x86)\atlantixqc-6.0.1901\NinjaRMMAgent.exe;C:\Program Files (x86)\atlantixit-6.0.1901\NinjaRMMAgent.exe;C:\Program Files (x86)\atlantixorders-6.0.1901\NinjaRMMAgent.exe;C:\Program Files (x86)\atlantixfinance-6.0.1901\NinjaRMMAgent.exe;C:\Program Files (x86)\atlantixlead-6.0.1901\NinjaRMMAgent.exe;C:\Program Files (x86)\atlantixmainoffice-6.0.1901\NinjaRMMAgent.exe;C:\Program Files (x86)\atlantixoperations-6.0.1901\NinjaRMMAgent.exe;C:\Program Files (x86)\atlantixremote-6.0.1901\NinjaRMMAgent.exe;C:\Program Files (x86)\freightersoperations-6.0.1901\NinjaRMMAgent.exe;C:\Program Files (x86)\freighterslead-6.0.1901\NinjaRMMAgent.exe;C:\Program Files (x86)\freightersit-6.0.1901\NinjaRMMAgent.exe;C:\Program Files (x86)\freighterssales-6.0.1901\NinjaRMMAgent.exe</SourceImage>
+			</Rule>
+			<Rule groupRelation="and">
+				<TargetImage condition="is">C:\Windows\system32\lsass.exe</TargetImage>
+				<GrantedAccess condition="is">0x1000</GrantedAccess>
+				<CallTrace condition="not begin with">UNKNOWN</CallTrace>
+				<SourceImage condition="is">C:\Program Files (x86)\ScreenConnect Client (3cc33848b765b2fa)\ScreenConnect.ClientService.exe</SourceImage>
+			</Rule>
+			<Rule groupRelation="and">
+				<TargetImage condition="is">C:\Windows\system32\lsass.exe</TargetImage>
+				<GrantedAccess condition="is">0x1000</GrantedAccess>
+				<CallTrace condition="not begin with">UNKNOWN</CallTrace>
+				<SourceImage condition="contains all">C:\ProgramData\Microsoft\Windows Defender Advanced Threat Protection\DataCollection\;\OpenHandleCollector.exe</SourceImage>
+			</Rule>
+			<!-- v2: the same NinjaOne inventory script opening its own reg/robocopy children. Pinned to SYSTEM + 0x1FFFFF; an UNKNOWN first stack frame is still logged. -->
+			<Rule groupRelation="and">
+				<SourceImage condition="is">C:\Windows\SysWOW64\WindowsPowerShell\v1.0\powershell.exe</SourceImage>
+				<SourceUser condition="is">NT AUTHORITY\SYSTEM</SourceUser>
+				<TargetImage condition="is any">C:\Windows\SysWOW64\reg.exe;C:\Windows\SysWOW64\Robocopy.exe</TargetImage>
+				<GrantedAccess condition="is">0x1FFFFF</GrantedAccess>
+				<CallTrace condition="not begin with">UNKNOWN</CallTrace>
+			</Rule>
 		</ProcessAccess>
 	</RuleGroup>
 
@@ -787,6 +850,7 @@
 			<TargetObject condition="contains">VirtualStore</TargetObject> <!--Windows: Registry virtualization, something's wrong if it's in use [ https://msdn.microsoft.com/en-us/library/windows/desktop/aa965884(v=vs.85).aspx ] -->
 			<!--Windows internals integrity monitoring-->
 			<TargetObject name="T1183,IFEO" condition="begin with">HKLM\Software\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\</TargetObject> <!--Windows: Malware likes changing IFEO, like adding Debugger to disable antivirus EXE-->
+			<TargetObject name="T1546.012,SilentProcessExit" condition="begin with">HKLM\Software\Microsoft\Windows NT\CurrentVersion\SilentProcessExit\</TargetObject> <!-- v2: MonitorProcess / LocalDump abuse -->
 			<TargetObject condition="begin with">HKLM\Software\Microsoft\Windows\CurrentVersion\WINEVT\</TargetObject> <!--Windows: Event log system integrity and ACLs-->
 			<TargetObject name="Tamper-Safemode" condition="begin with">HKLM\SYSTEM\CurrentControlSet\Control\Safeboot\</TargetObject> <!--Windows: Services approved to load in safe mode. Almost nothing should ever modify this.-->
 			<TargetObject name="Tamper-Winlogon" condition="begin with">HKLM\SYSTEM\CurrentControlSet\Control\Winlogon\</TargetObject> <!--Windows: Providers notified by WinLogon-->
@@ -829,6 +893,11 @@
 
 	<RuleGroup name="" groupRelation="or">
 		<RegistryEvent onmatch="exclude">
+			<!-- v2: Defender's own status counters (MAPS success/failure times, heartbeat timestamps). Real Defender config changes still arrive as Defender event 5007. -->
+			<Rule groupRelation="and">
+				<Image condition="contains all">C:\ProgramData\Microsoft\Windows Defender\Platform\;\MsMpEng.exe</Image>
+				<TargetObject condition="is any">HKLM\SOFTWARE\Microsoft\Windows Defender\Reporting\SigUpdateTimestampsSinceLastHB;HKLM\SOFTWARE\Microsoft\Windows Defender\Spynet\LastMAPSFailureTime;HKLM\SOFTWARE\Microsoft\Windows Defender\Spynet\LastMAPSFailureTimeString;HKLM\SOFTWARE\Microsoft\Windows Defender\Spynet\LastMAPSSuccessTime;HKLM\SOFTWARE\Microsoft\Windows Defender\Spynet\LastMAPSSuccessTimeString;HKLM\SOFTWARE\Microsoft\Windows Defender\Diagnostics\InitializingComponentProgress;HKLM\SOFTWARE\Microsoft\Windows Defender\Diagnostics\CleanupComponentProgress</TargetObject>
+			</Rule>
 		<!--COMMENT:	Remove low-information noise. Often these hide a procress recreating an empty key and do not hide the values created subsequently.-->
 		<!--NOTE:	A lot of noise can be removed by excluding CreateKey events, which are largely innocuous-->
 			<TargetObject condition="contains">\{CAFEEFAC-</TargetObject>
